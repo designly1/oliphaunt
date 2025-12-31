@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+/* Row saved flash animation - flashes green twice */
+@keyframes rowSavedFlash {
+  0% {
+    background: transparent !important;
+  }
+  15% {
+    background: rgba(16, 185, 16, 0.35) !important;
+  }
+  30% {
+    background: transparent !important;
+  }
+  45% {
+    background: rgba(16, 185, 16, 0.35) !important;
+  }
+  60% {
+    background: transparent !important;
+  }
+  100% {
+    background: transparent !important;
+  }
+}
+
+.row-saved {
+  animation: rowSavedFlash 1.5s ease-in-out forwards !important;
+}

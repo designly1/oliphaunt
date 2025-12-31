@@ -1,0 +1,177 @@
+import { jwtVerify, SignJWT } from 'jose';
+import { cookies } from 'next/headers';
+import { nanoid } from 'nanoid';
+import { kv } from '@/lib/server/redis';
+
+import authConfig from '@/config/authConfig';
+import { COOKIES_LOGGED_IN } from '@/constants/cookies';
+import { KV_ACCESS_TOKEN } from '@/constants/kvKeys_server';
+
+import type { I_UserPublic } from '@/models/User.types';
+import type { I_AuthPayload } from '@/lib/server/auth.types';
+
+type KeyMat = { key: Uint8Array; kid: string; alg: string };
+
+const b64urlToBytes = (s: string) => {
+	const p = s.replace(/-/g, '+').replace(/_/g, '/');
+	const pad = p.length % 4 === 0 ? '' : '='.repeat(4 - (p.length % 4));
+	return new Uint8Array(Buffer.from(p + pad, 'base64'));
+};
+
+function getAccessKey(): KeyMat {
+	const keyString = process.env.JWT_CURRENT_SECRET;
+	const kid = process.env.JWT_CURRENT_KID;
+
+	if (!keyString) throw new Error('JWT_CURRENT_SECRET not found');
+	if (!kid) throw new Error('JWT_CURRENT_KID not found');
+
+	return { key: b64urlToBytes(keyString), kid, alg: authConfig.jwt.algorithm };
+}
+
+export async function signJwtToken(payload: I_AuthPayload): Promise<string> {
+	const { key, kid, alg } = getAccessKey();
+	const jti = nanoid();
+
+	await kv.set(`${KV_ACCESS_TOKEN}${jti}`, payload.id, { ex: authConfig.jwt.expires });
+
+	return new SignJWT(payload)
+		.setProtectedHeader({ alg, kid, typ: 'JWT' })
+		.setIssuedAt()
+		.setExpirationTime(`${authConfig.jwt.expires}s`)
+		.setIssuer(authConfig.jwt.iss)
+		.setAudience(authConfig.jwt.aud)
+		.setJti(jti)
+		.sign(key);
+}
+
+export async function getSignedJwtToken(user: I_UserPublic) {
+	const data: I_AuthPayload = {
+		sub: user.id,
+		role: user.role,
+	};
+	return await signJwtToken(data);
+}
+
+export async function setJwt(user: I_UserPublic) {
+	const token = await getSignedJwtToken(user);
+
+	const cookieStore = await cookies();
+	cookieStore.set({
+		...authConfig.jwt.cookieParams,
+		value: token,
+	});
+}
+
+async function verifyJwtTokenBase(token: string): Promise<I_AuthPayload | null> {
+	try {
+		const { key } = getAccessKey();
+		const { payload } = (await jwtVerify(token, key, {
+			issuer: authConfig.jwt.iss,
+			audience: authConfig.jwt.aud,
+			algorithms: [authConfig.jwt.algorithm],
+			typ: 'JWT',
+			clockTolerance: authConfig.jwt.clockTolerance,
+		})) as { payload: I_AuthPayload };
+		return payload;
+	} catch {
+		return null;
+	}
+}
+
+export async function verifyJwtToken(token: string): Promise<I_AuthPayload | null> {
+	return await verifyJwtTokenBase(token);
+}
+
+export async function verifyJwtTokenWithJti(token: string): Promise<I_AuthPayload | null> {
+	const payload = await verifyJwtTokenBase(token);
+	if (!payload) return null;
+
+	if (payload.jti) {
+		const jtiExists = await kv.exists(`${KV_ACCESS_TOKEN}${payload.jti}`);
+		if (!jtiExists) {
+			for (const cookie of Object.values(COOKIES_LOGGED_IN)) {
+				await cookies().then(cookieStore => cookieStore.delete(cookie));
+			}
+			return null;
+		}
+	}
+
+	return payload;
+}
+
+async function getTokenFromCookies(): Promise<string | null> {
+	const cookieStore = await cookies();
+	const token = cookieStore.get(COOKIES_LOGGED_IN.COOKIE_TOKEN);
+	return token?.value || null;
+}
+
+export async function getJwt(): Promise<I_AuthPayload | null> {
+	const token = await getTokenFromCookies();
+	if (!token) return null;
+	try {
+		const payload = await verifyJwtToken(token);
+		if (payload) return payload;
+	} catch {}
+	return null;
+}
+
+export async function getJwtWithJti(): Promise<I_AuthPayload | null> {
+	const token = await getTokenFromCookies();
+	if (!token) return null;
+	return await verifyJwtTokenWithJti(token);
+}
+
+export async function revokeJwt(jti: string) {
+	await kv.del(`${KV_ACCESS_TOKEN}${jti}`);
+	for (const cookie of Object.values(COOKIES_LOGGED_IN)) {
+		await cookies().then(cookieStore => cookieStore.delete(cookie));
+	}
+}
+
+export async function logout() {
+	const cookieStore = await cookies();
+
+	const token = cookieStore.get(COOKIES_LOGGED_IN.COOKIE_TOKEN);
+	if (token) {
+		try {
+			const payload = await verifyJwtToken(token.value);
+			if (payload?.jti) {
+				await kv.del(`${KV_ACCESS_TOKEN}${payload.jti}`);
+			}
+		} catch {}
+	}
+
+	Object.values(COOKIES_LOGGED_IN).forEach(cookie => cookieStore.delete(cookie));
+	return true;
+}
+
+export async function setUserDataCookie(userData: I_UserPublic) {
+	const cookieStore = await cookies();
+	cookieStore.set({
+		name: COOKIES_LOGGED_IN.COOKIE_USER_DATA,
+		value: JSON.stringify(userData),
+		path: authConfig.jwt.cookieParams.path,
+		maxAge: authConfig.jwt.cookieParams.maxAge,
+		sameSite: authConfig.jwt.cookieParams.sameSite,
+		secure: authConfig.jwt.cookieParams.secure,
+	});
+}
+
+export async function getUserDataCookie(): Promise<I_UserPublic | null> {
+	const cookieStore = await cookies();
+	const userData = cookieStore.get(COOKIES_LOGGED_IN.COOKIE_USER_DATA);
+	if (!userData) return null;
+	return JSON.parse(userData.value) as I_UserPublic;
+}
+
+export async function getValidatedUserData(): Promise<I_UserPublic | null> {
+	const jwt = await getJwt();
+	const userData = await getUserDataCookie();
+	if (!userData || jwt?.sub !== userData.id) return null;
+	return userData;
+}
+
+export async function createUserSession(user: I_UserPublic) {
+	await setJwt(user);
+	await setUserDataCookie(user);
+}
