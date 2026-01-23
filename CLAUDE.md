@@ -32,6 +32,7 @@ src/
 │   │   ├── dashboard/
 │   │   │   ├── stats/route.ts        # GET - dashboard statistics
 │   │   │   └── databases/route.ts    # GET - all databases across connections
+│   │   ├── users/route.ts            # GET/PUT/DELETE - PostgreSQL user management
 │   │   └── connections/
 │   │       ├── route.ts              # GET/POST - list/create connections
 │   │       └── [id]/
@@ -52,6 +53,7 @@ src/
 │   │   ├── page.tsx                  # Dashboard (databases grouped by connection)
 │   │   ├── account/page.tsx          # Account settings
 │   │   ├── logout/page.tsx           # Logout handler
+│   │   ├── users/page.tsx            # User Manager (PostgreSQL users across connections)
 │   │   └── connections/
 │   │       ├── page.tsx              # Connections list
 │   │       └── [id]/databases/
@@ -204,6 +206,13 @@ CREATE TABLE connections (
 - [x] Export database schema (pg_dump)
 - [x] Import CSV to table
 - [x] Import/Run SQL file (upload or paste)
+
+### ✅ Phase 4.5: User Manager (Complete)
+- [x] List PostgreSQL users/roles across all connections
+- [x] Display user privileges (superuser, login, createdb, createrole, replication)
+- [x] Delete users (with privilege revocation and ownership transfer)
+- [x] Change user passwords (ALTER ROLE PASSWORD)
+- [x] Search/filter users by name or connection
 
 ### 🔲 Phase 5: Query Interface (Future)
 - [ ] SQL query editor

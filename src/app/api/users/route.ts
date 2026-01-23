@@ -306,3 +306,84 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }
+
+// PUT - Change a PostgreSQL user's password
+export async function PUT(request: Request) {
+  const auth = await getAuthPayload();
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  let body: { connectionId: number; username: string; password: string };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const { connectionId, username, password } = body;
+
+  if (!connectionId || !username || !password) {
+    return NextResponse.json(
+      { error: "connectionId, username, and password are required" },
+      { status: 400 }
+    );
+  }
+
+  // Validate password length
+  if (password.length < 1) {
+    return NextResponse.json(
+      { error: "Password cannot be empty" },
+      { status: 400 }
+    );
+  }
+
+  // Prevent changing password for system roles
+  if (username.startsWith("pg_")) {
+    return NextResponse.json(
+      { error: "Cannot change password for system roles" },
+      { status: 400 }
+    );
+  }
+
+  const connection = db
+    .prepare("SELECT * FROM connections WHERE id = ? AND user_id = ?")
+    .get(connectionId, auth.sub) as Connection | undefined;
+
+  if (!connection) {
+    return NextResponse.json(
+      { error: "Connection not found" },
+      { status: 404 }
+    );
+  }
+
+  try {
+    const client = await getClientForConnection(connection);
+    await client.connect();
+
+    // Check if user exists
+    const checkResult = await client.query(
+      "SELECT rolname FROM pg_roles WHERE rolname = $1",
+      [username]
+    );
+
+    if (checkResult.rows.length === 0) {
+      await client.end();
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    // Change the password using ALTER ROLE
+    // Note: Role names need to be quoted as identifiers, but password is a string literal
+    // We use double quotes for the role name (identifier) and escape single quotes in password
+    const escapedPassword = password.replace(/'/g, "''");
+    await client.query(`ALTER ROLE "${username}" PASSWORD '${escapedPassword}'`);
+
+    await client.end();
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to change password";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}

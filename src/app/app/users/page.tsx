@@ -15,6 +15,13 @@ import {
   Spinner,
   Input,
   Button,
+  Dialog,
+  DialogSurface,
+  DialogTitle,
+  DialogBody,
+  DialogActions,
+  DialogContent,
+  Label,
 } from "@fluentui/react-components";
 import { useDialog } from "@/hooks/useDialog";
 import {
@@ -24,6 +31,7 @@ import {
   HiOutlineShieldCheck,
   HiOutlineDatabase,
   HiOutlineTrash,
+  HiOutlineKey,
 } from "react-icons/hi";
 
 interface User {
@@ -48,6 +56,15 @@ export default function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const { confirm, dialog } = useDialog();
+
+  // Password change dialog state
+  const [passwordDialogUser, setPasswordDialogUser] = useState<User | null>(
+    null
+  );
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
 
   useEffect(() => {
     loadUsers();
@@ -122,6 +139,70 @@ This will revoke all privileges and remove the user from all groups. Ownership o
         confirmText: "OK",
         cancelText: "OK",
       });
+    }
+  }
+
+  function openPasswordDialog(user: User) {
+    setPasswordDialogUser(user);
+    setNewPassword("");
+    setConfirmPassword("");
+    setPasswordError("");
+  }
+
+  function closePasswordDialog() {
+    setPasswordDialogUser(null);
+    setNewPassword("");
+    setConfirmPassword("");
+    setPasswordError("");
+  }
+
+  async function handleChangePassword() {
+    if (!passwordDialogUser) return;
+
+    // Validate passwords
+    if (!newPassword) {
+      setPasswordError("Password is required");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError("Password must be at least 8 characters");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError("Passwords do not match");
+      return;
+    }
+
+    setChangingPassword(true);
+    setPasswordError("");
+
+    try {
+      const res = await fetch("/api/users", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          connectionId: passwordDialogUser.connectionId,
+          username: passwordDialogUser.name,
+          password: newPassword,
+        }),
+      });
+
+      if (res.ok) {
+        closePasswordDialog();
+        await confirm({
+          title: "Success",
+          message: `Password for "${passwordDialogUser.name}" has been changed.`,
+          confirmText: "OK",
+          cancelText: "OK",
+        });
+      } else {
+        const data = await res.json();
+        setPasswordError(data.error || "Failed to change password");
+      }
+    } catch {
+      setPasswordError("Failed to change password");
+    } finally {
+      setChangingPassword(false);
     }
   }
 
@@ -405,6 +486,12 @@ This will revoke all privileges and remove the user from all groups. Ownership o
                               )}
                             </div>
                           </div>
+                          <Button
+                            appearance="subtle"
+                            icon={<HiOutlineKey size={16} />}
+                            onClick={() => openPasswordDialog(user)}
+                            title="Change password"
+                          />
                           {!user.superuser && (
                             <Button
                               appearance="subtle"
@@ -443,6 +530,79 @@ This will revoke all privileges and remove the user from all groups. Ownership o
         )}
       </div>
       {dialog}
+
+      {/* Password Change Dialog */}
+      <Dialog
+        open={passwordDialogUser !== null}
+        onOpenChange={(_, data) => !data.open && closePasswordDialog()}
+      >
+        <DialogSurface>
+          <DialogBody>
+            <DialogTitle>Change Password</DialogTitle>
+            <DialogContent
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 16,
+                paddingTop: 16,
+              }}
+            >
+              <Body1>
+                Change password for &quot;{passwordDialogUser?.name}&quot; on{" "}
+                {passwordDialogUser?.connectionName}
+              </Body1>
+              <div>
+                <Label htmlFor="new-password">New Password</Label>
+                <Input
+                  id="new-password"
+                  type="password"
+                  value={newPassword}
+                  onChange={(_, d) => setNewPassword(d.value)}
+                  style={{ width: "100%", marginTop: 4 }}
+                  autoFocus
+                />
+              </div>
+              <div>
+                <Label htmlFor="confirm-password">Confirm Password</Label>
+                <Input
+                  id="confirm-password"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(_, d) => setConfirmPassword(d.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleChangePassword();
+                    }
+                  }}
+                  style={{ width: "100%", marginTop: 4 }}
+                />
+              </div>
+              {passwordError && (
+                <Body1 style={{ color: tokens.colorPaletteRedForeground1 }}>
+                  {passwordError}
+                </Body1>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button
+                appearance="secondary"
+                onClick={closePasswordDialog}
+                disabled={changingPassword}
+              >
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                onClick={handleChangePassword}
+                disabled={changingPassword || !newPassword || !confirmPassword}
+              >
+                {changingPassword ? "Changing..." : "Change Password"}
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
     </div>
   );
 }
